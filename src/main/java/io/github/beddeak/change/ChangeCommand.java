@@ -52,8 +52,11 @@ final class ChangeCommand implements CommandExecutor, TabCompleter {
                     error(sender, "진행 중인 릴레이가 없습니다.");
                     return true;
                 }
-                relay.stop();
-                Relay.broadcast(Component.text("릴레이 종료! 대기실에 있던 사람들이 돌아옵니다.", NamedTextColor.YELLOW));
+                if (!relay.stop()) {
+                    error(sender, "종료 상태를 저장하지 못해 일시정지했습니다. 저장 경로를 확인하고 다시 시도하세요.");
+                    return true;
+                }
+                Relay.broadcast(Component.text("릴레이를 종료하고 참가 전 개인 물품을 복원합니다.", NamedTextColor.YELLOW));
             }
             case "pause" -> {
                 if (relay.pause()) {
@@ -126,7 +129,7 @@ final class ChangeCommand implements CommandExecutor, TabCompleter {
         } else if (to.isDead()) {
             error(sender, to.getName() + "이(가) 죽어 있습니다. 리스폰 후 다시 시도하세요.");
         } else if (!plugin.relay().handOff(to)) {
-            error(sender, "몸을 가진 조종자가 접속해 있지 않아 넘길 수 없습니다.");
+            error(sender, "교대할 수 없습니다. 참가 여부와 이동 제한, 서버 로그를 확인하세요.");
         }
     }
 
@@ -148,7 +151,10 @@ final class ChangeCommand implements CommandExecutor, TabCompleter {
             error(sender, player.getName() + "은(는) 지금 조종 중입니다.");
             return;
         }
-        relay.setNext(player);
+        if (!relay.setNext(player)) {
+            error(sender, "참가 중이고 제외되지 않은 대기자만 지정할 수 있습니다.");
+            return;
+        }
         reply(sender, "다음 차례를 " + player.getName() + "(으)로 정했습니다.");
     }
 
@@ -198,11 +204,13 @@ final class ChangeCommand implements CommandExecutor, TabCompleter {
             excluded.add(name);
         }
         if (join) {
-            plugin.saveSetting("excluded", excluded);
-            if (online != null) {
-                plugin.relay().join(online);
+            if (online != null && plugin.relay().running() && !plugin.relay().join(online)) {
+                error(sender, "참가할 수 없습니다. 게임 모드와 리스폰, 개인 백업 및 대기실 이동을 확인하세요.");
+                return;
             }
-            reply(sender, name + "을(를) 참가자로 넣었습니다." + (plugin.relay().running() ? " 대기실에서 차례를 기다립니다." : ""));
+            plugin.saveSetting("excluded", excluded);
+            reply(sender, name + (online != null && plugin.relay().running()
+                    ? " 님이 참가 중입니다." : " 님의 참가 제외를 해제했습니다."));
             return;
         }
         if (id != null) {
@@ -247,6 +255,7 @@ final class ChangeCommand implements CommandExecutor, TabCompleter {
             timer.setRemaining(seconds.getAsInt());
         }
         plugin.relay().updateBars();
+        plugin.saveState();
         String change = add ? (seconds.getAsInt() >= 0 ? "+" : "-") + TurnTimer.words(Math.abs(seconds.getAsInt())) + " → " : "";
         Relay.broadcast(Component.text("교대까지 " + change + TurnTimer.words(timer.remaining()), NamedTextColor.YELLOW));
     }
@@ -308,7 +317,11 @@ final class ChangeCommand implements CommandExecutor, TabCompleter {
             return List.of();
         }
         return switch (sub) {
-            case "start", "switch", "next", "join" -> filter(onlineNames(), current);
+            case "start" -> filter(Bukkit.getOnlinePlayers().stream().filter(plugin.relay()::eligible)
+                    .map(Player::getName).toList(), current);
+            case "next", "switch" -> filter(Bukkit.getOnlinePlayers().stream().filter(plugin.relay()::canReceive)
+                    .map(Player::getName).toList(), current);
+            case "join" -> filter(onlineNames(), current);
             case "leave" -> {
                 List<String> names = new ArrayList<>(plugin.relay().order().players().stream().map(Relay::name).toList());
                 onlineNames().stream().filter(name -> !names.contains(name)).forEach(names::add);
@@ -335,8 +348,7 @@ final class ChangeCommand implements CommandExecutor, TabCompleter {
                 return id;
             }
         }
-        Player online = Bukkit.getPlayerExact(name);
-        return online == null ? null : online.getUniqueId();
+        return null;
     }
 
     private static String canonical(String input) {
@@ -346,9 +358,6 @@ final class ChangeCommand implements CommandExecutor, TabCompleter {
 
     private static Player player(CommandSender sender, String name) {
         Player player = Bukkit.getPlayerExact(name);
-        if (player == null) {
-            player = Bukkit.getPlayer(name);
-        }
         if (player == null) {
             error(sender, name + " 플레이어가 접속 중이 아닙니다.");
         }

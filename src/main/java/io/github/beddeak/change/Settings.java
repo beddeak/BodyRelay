@@ -53,6 +53,11 @@ record Settings(int turnSeconds, int countdownSeconds, boolean bossBar, boolean 
                 lobby.isEmpty() ? "change_lobby" : lobby);
     }
 
+    Settings withSharing(boolean shareEnder, boolean shareRespawn) {
+        return new Settings(turnSeconds, countdownSeconds, bossBar, randomOrder, autoJoin, hideGameMessages,
+                gameModes, excluded, shareEnder, shareRespawn, lobbyWorld);
+    }
+
     boolean isExcluded(String name) {
         return excluded.contains(name.toLowerCase(Locale.ROOT));
     }

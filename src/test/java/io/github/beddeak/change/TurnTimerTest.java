@@ -65,6 +65,32 @@ class TurnTimerTest {
     }
 
     @Test
+    void reloadAndJoiningCannotTruncateAPausedExtension() {
+        TurnTimer timer = new TurnTimer(60);
+        timer.start();
+        timer.pause();
+        timer.setRemaining(159);
+        timer.setInterval(60);
+        timer.setInterval(60);
+        assertTrue(timer.paused());
+        assertEquals(159, timer.remaining());
+        timer.resume();
+        timer.tick();
+        assertEquals(158, timer.remaining());
+    }
+
+    @Test
+    void intervalChangesOnlyAffectTheNextCycleWhenExtended() {
+        TurnTimer timer = new TurnTimer(60);
+        timer.start();
+        timer.add(90);
+        timer.setInterval(30);
+        assertEquals(150, timer.remaining());
+        timer.restartCycle();
+        assertEquals(30, timer.remaining());
+    }
+
+    @Test
     void parsesTimeText() {
         assertEquals(OptionalInt.of(90), TurnTimer.parseSeconds("90"));
         assertEquals(OptionalInt.of(90), TurnTimer.parseSeconds("90s"));

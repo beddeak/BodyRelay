@@ -11,6 +11,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.io.File;
 import java.io.IOException;
 import java.util.logging.Level;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 public final class ChangePlugin extends JavaPlugin {
 
@@ -19,14 +21,34 @@ public final class ChangePlugin extends JavaPlugin {
     private Settings settings;
     private Relay relay;
     private File dataFile;
+    private String lastGood;
 
     @Override
     public void onEnable() {
+        relay = null;
+        lastGood = null;
         saveDefaultConfig();
         settings = Settings.load(getConfig(), getLogger());
         dataFile = new File(getDataFolder(), "data.yml");
-        relay = new Relay(this, Lobby.open(settings.lobbyWorld()));
-        loadState();
+        try {
+            YamlConfiguration data = new YamlConfiguration();
+            if (!Files.notExists(dataFile.toPath())) {
+                lastGood = Files.readString(dataFile.toPath());
+                data.loadFromString(lastGood);
+            }
+            Relay candidate = new Relay(this, lastGood == null ? null : data);
+            if (lastGood != null && !data.contains("format") && (data.getBoolean("running") || data.contains("body"))) {
+                Path archive = dataFile.toPath().resolveSibling("data-pre-1.0.1-" + java.util.UUID.randomUUID() + ".yml");
+                AtomicFiles.write(archive, lastGood);
+                getLogger().warning("개인 백업이 없던 버전의 진행 상태를 보관했습니다. " + archive.getFileName());
+            }
+            // onDisable must never serialize an incompletely loaded relay.
+            relay = candidate;
+        } catch (IOException | InvalidConfigurationException | RuntimeException e) {
+            getLogger().log(Level.SEVERE, "릴레이를 시작하지 못했습니다. data.yml과 개인 백업을 보존합니다. 월드와 설정을 확인하세요.", e);
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
         getServer().getPluginManager().registerEvents(new RelayListener(this), this);
         ChangeCommand command = new ChangeCommand(this);
         PluginCommand pluginCommand = getCommand("change");
@@ -44,7 +66,6 @@ public final class ChangePlugin extends JavaPlugin {
     public void onDisable() {
         if (relay != null) {
             relay.shutdown();
-            saveState();
         }
     }
 
@@ -59,6 +80,10 @@ public final class ChangePlugin extends JavaPlugin {
     void reloadSettings() {
         reloadConfig();
         settings = Settings.load(getConfig(), getLogger());
+        if (relay.running() && (settings.enderChest() != relay.sharing().enderChest()
+                || settings.respawnPoint() != relay.sharing().respawnPoint())) {
+            getLogger().info("엔더 상자와 리스폰 지점 공유 설정은 다음 게임부터 적용합니다.");
+        }
         relay.timer().setInterval(settings.turnSeconds());
         relay.updateBars();
     }
@@ -69,27 +94,22 @@ public final class ChangePlugin extends JavaPlugin {
         reloadSettings();
     }
 
-    void saveState() {
-        YamlConfiguration yaml = new YamlConfiguration();
-        relay.save(yaml);
+    boolean saveState() {
+        if (relay == null) { return false; }
         try {
-            yaml.save(dataFile);
-        } catch (IOException e) {
-            getLogger().log(Level.SEVERE, "릴레이 상태를 저장하지 못했습니다: " + dataFile, e);
+            YamlConfiguration yaml = new YamlConfiguration();
+            relay.save(yaml);
+            String updated = yaml.saveToString();
+            Path path = dataFile.toPath();
+            if (lastGood != null && !lastGood.equals(updated)) {
+                AtomicFiles.write(path.resolveSibling("data.previous.yml"), lastGood);
+            }
+            AtomicFiles.write(path, updated);
+            lastGood = updated;
+            return true;
+        } catch (IOException | RuntimeException e) {
+            getLogger().log(Level.SEVERE, "릴레이 상태를 저장하지 못했습니다. 저장 경로를 확인하세요. " + dataFile, e);
+            return false;
         }
-    }
-
-    private void loadState() {
-        if (!dataFile.isFile()) {
-            return;
-        }
-        YamlConfiguration yaml = new YamlConfiguration();
-        try {
-            yaml.load(dataFile);
-        } catch (IOException | InvalidConfigurationException e) {
-            getLogger().log(Level.SEVERE, "릴레이 상태를 읽지 못했습니다: " + dataFile, e);
-            return;
-        }
-        relay.load(yaml);
     }
 }

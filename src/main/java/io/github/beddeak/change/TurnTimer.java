@@ -67,10 +67,13 @@ final class TurnTimer {
     }
 
     void setInterval(int seconds) {
-        interval = clampInterval(seconds);
-        if (remaining > interval) {
-            remaining = interval;
+        int updated = clampInterval(seconds);
+        if (!running) {
+            remaining = updated;
+        } else if (updated < interval && remaining <= interval) {
+            remaining = Math.min(remaining, updated);
         }
+        interval = updated;
     }
 
     void setRemaining(int seconds) {
